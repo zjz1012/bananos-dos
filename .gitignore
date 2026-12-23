@@ -1,0 +1,10 @@
+# build trees and local test output
+build-arm/
+build-win/
+work-test/
+dist/
+*.o
+*.log
+
+# local debugging notes
+MEMORY.md
