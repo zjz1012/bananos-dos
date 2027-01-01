@@ -63,7 +63,36 @@ def main(argv):
         raw = []
 
     rows = split_sections(raw)
-    kept = [ln for sec, ln in rows if sec != SEC]
+    # Never replace a user-defined DOS section. Remove only our exact launcher
+    # and comments, leaving any additional keys (or a changed launcher) intact.
+    if mode == "--install" and any(sec == SEC for sec, _ in rows):
+        print("existing DOS section preserved")
+        return 0
+    if mode == "--remove":
+        block = "".join(dos_block(run_path)).splitlines()
+        owned = {line.strip() for line in block[1:]}
+        if not any(sec == SEC and line.strip() == block[1] for sec, line in rows):
+            print("no managed DOS section")
+            return 0
+        kept = []
+        managed = False
+        for idx, (sec, line) in enumerate(rows):
+            if SEC_RE.match(line):
+                managed = (sec == SEC and idx+1 < len(rows) and rows[idx+1][1].strip() == block[1])
+                if managed:
+                    extra = False
+                    for _, item in rows[idx+1:]:
+                        if SEC_RE.match(item):
+                            break
+                        if item.strip() and item.strip() not in owned:
+                            extra = True
+                            break
+                    if not extra:
+                        continue
+            if not managed or line.strip() not in owned:
+                kept.append(line)
+    else:
+        kept = list(raw)
     while kept and not kept[-1].strip():
         kept.pop()
 

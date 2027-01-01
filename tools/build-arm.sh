@@ -16,11 +16,19 @@ export ZIG_LOCAL_CACHE_DIR="$PWD/build-arm/zig-local"
 "$ZIG" cc -target aarch64-linux-gnu.2.28 -O2 -shared -fPIC -Wl,-soname,libasound.so.2 \
   -I third_party/alsa-min third_party/alsa-min/alsa_stub.c -o build-arm/libasound.so
 
+# Link against the firmware FreeType ABI. Set FREETYPE_INCLUDE to the freetype2 header directory.
+"$ZIG" cc -target aarch64-linux-gnu.2.28 -shared -fPIC -Wl,-soname,libfreetype.so.6 \
+  -x c - -o build-arm/libft.so <<'FT'
+void FT_Init_FreeType(void){} void FT_New_Face(void){} void FT_Done_Face(void){}
+void FT_Done_FreeType(void){} void FT_Set_Pixel_Sizes(void){}
+void FT_Get_Char_Index(void){} void FT_Load_Char(void){}
+FT
+
 # Host: DRM/KMS + evdev + ALSA + libretro frontend
 "$ZIG" c++ -target aarch64-linux-gnu.2.28 -O2 -std=gnu++17 \
   -I third_party/spleen -I third_party/drm/include -I third_party/alsa-min \
   -I third_party/dosbox-pure/libretro-common/include \
-  host/bananos_dos.cpp build-arm/libasound.so -ldl -lpthread \
+  -I "${FREETYPE_INCLUDE:-/usr/include/freetype2}" host/bananos_dos.cpp build-arm/libft.so build-arm/libasound.so -ldl -lpthread \
   -o build-arm/bananos-dos
 
 # libretro core (DOSBox Pure, vendored source)

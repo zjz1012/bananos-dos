@@ -1,5 +1,13 @@
 # Bananos-DOS
 
+## 1.0.1 国区版
+
+- 选游戏页支持中文文件名，重复指向同一文件的路径只显示一次。
+- 默认输出 60 FPS，运行时请求 CPU 性能模式，退出后恢复调频策略。遇到延迟时会跳过部分画面提交。
+- 内置程序生成的 Pocket.sf2。可在应用目录放置自己的 User.sf2，或在 bananos-dos.conf 指定 dosbox_pure_midi。游戏也要支持并选择 MIDI 输出。
+- 从测试版转入正式版时，应用目录从 bananos-dos-test 变为 bananos-dos。游戏内存档共用 /data/saves，独立即时档及个人配置请先备份，再按需复制 states/、bananos-dos.conf 和 User.sf2。
+
+
 BananaOS（Anbernic RG DS / RG DS Plus 双屏掌机）上的 **DOS 模拟器**，做成商店应用：
 上屏玩 DOS 游戏，下屏是触摸键盘、触摸板与鼠标键。核心是 `libretro` 版的 **DOSBox Pure**，
 宿主是 Bananos-PC98 抽出来的通用 libretro 老电脑宿主层。
@@ -72,7 +80,7 @@ BananaOS（Anbernic RG DS / RG DS Plus 双屏掌机）上的 **DOS 模拟器**�
 
 ## 与系统自带 DOS 的关系
 
-BananaOS 镜像里原来就有 `[dos]` 机种（由 RetroArch + DOSBox Pure 启动）。安装 Bananos-DOS 时，`install.sh` 只在卡上的
+BananaOS 镜像里原来就有 `[dos]` 机种（由 RetroArch + DOSBox Pure 启动）。如果卡上已有自定义 `[dos]`，保留原有启动设置，仍可从应用入口选择游戏。其余情况下安装 Bananos-DOS 时，`install.sh` 只在卡上的
 `/data/banana/systems.conf` 里给 `[dos]` 写一个启动器（`run = sh <应用目录>/launch.sh %ROM%`），其它键（名称、扩展名、文件夹、
 `aliases`、性能档）都沿用镜像；卸载时删掉这一个键，DOS 机种自动回到自带的启动器。存档（`/data/saves/*.pure.zip`）两边共用。
 

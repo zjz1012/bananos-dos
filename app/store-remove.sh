@@ -9,6 +9,6 @@ SYSCONF="$DATA/banana/systems.conf"
 PY=python3
 command -v python3 >/dev/null 2>&1 || PY=python
 if [ -f "$SYSCONF" ] && command -v "$PY" >/dev/null 2>&1; then
-    "$PY" "$HERE/merge-systems.py" "$SYSCONF" --remove >/dev/null 2>&1 || true
+    "$PY" "$HERE/merge-systems.py" "$SYSCONF" --remove --run "$HERE/launch.sh" >/dev/null 2>&1 || true
 fi
 exit 0

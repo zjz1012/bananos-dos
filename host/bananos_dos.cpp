@@ -67,6 +67,8 @@
 #include "alsa_min.h"
 #include "libretro.h"
 #include "spleen_ascii_8x16.h"
+#include <ft2build.h>
+#include FT_FREETYPE_H
 
 namespace fs = std::filesystem;
 
@@ -1416,24 +1418,31 @@ int16_t RETRO_CALLCONV core_input_state(unsigned port, unsigned device, unsigned
 // ---------------------------------------------------------------- top picture (XRGB8888)
 
 // Copy an XRGB8888 frame (DOSBox Pure's pixel format, fw x fh) into the canvas, aspect-fitted
-// and nearest-neighbour scaled. The whole canvas is cleared first: the picture's size can change
+// and nearest-neighbour scaled. Clear only borders: the picture's size can change
 // between frames (text mode, VGA, SVGA), and the bars must not keep an old picture's pixels.
 void draw_frame_xrgb(Canvas &c, const uint32_t *pix, int fw, int fh)
 {
-    fill_phys(c, 0, 0, c.w, c.h, 0);
-    if (!pix || fw <= 0 || fh <= 0) return;
+    if (!pix || fw <= 0 || fh <= 0) {
+        fill_phys(c, 0, 0, c.w, c.h, 0);
+        return;
+    }
     const double sc = std::min((double)c.w / fw, (double)c.h / fh);
     const int dw = std::max(1, (int)std::lround(fw * sc));
     const int dh = std::max(1, (int)std::lround(fh * sc));
     const int x0 = (c.w - dw) / 2;
     const int y0 = (c.h - dh) / 2;
+    // Only clear the bars. Every pixel inside the viewport is replaced below.
+    if (y0) fill_phys(c, 0, 0, c.w, y0, 0);
+    if (y0+dh < c.h) fill_phys(c, 0, y0+dh, c.w, c.h, 0);
+    if (x0) fill_phys(c, 0, y0, x0, y0+dh, 0);
+    if (x0+dw < c.w) fill_phys(c, x0+dw, y0, c.w, y0+dh, 0);
     static std::vector<int> cols;
     static std::vector<uint32_t> out;
-    if ((int)cols.size() < dw) cols.resize(dw);
-    for (int x = 0; x < dw; ++x) {
-        int sx = (int)(((int64_t)x * fw) / dw);
-        if (sx >= fw) sx = fw - 1;
-        cols[x] = sx;
+    static int last_fw = 0;
+    if (last_fw != fw || (int)cols.size() != dw) {
+        cols.resize(dw);
+        for (int x = 0; x < dw; ++x) cols[x] = (int64_t)x * fw / dw;
+        last_fw = fw;
     }
     if ((int)out.size() < dw) out.resize(dw);
     int y = 0;
@@ -1609,14 +1618,63 @@ std::string safe_name(const std::string &path)
     return out;
 }
 
-std::string ascii_label(const std::string &s, size_t max_chars)
-{
-    std::string out;
-    for (unsigned char c : s) {
-        if (out.size() >= max_chars) break;
-        out.push_back(c >= 0x20 && c < 0x7f ? (char)c : '?');
+// UTF-8 ROM names. Only the picker uses FreeType; never alter the path passed to the core.
+struct PickerFont {
+    FT_Library lib = nullptr;
+    FT_Face face = nullptr;
+    PickerFont() {
+        const char *path = std::getenv("BANANOS_DOS_FONT");
+        if (!path) path = "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf";
+        if (FT_Init_FreeType(&lib) || FT_New_Face(lib, path, 0, &face))
+            g_log.line("picker: cannot open font %s", path);
     }
-    return out;
+    ~PickerFont() {
+        if (face) FT_Done_Face(face);
+        if (lib) FT_Done_FreeType(lib);
+    }
+};
+
+void draw_label(Canvas &c, int x, int y, const std::string &s, uint32_t color, int size)
+{
+    static PickerFont font;
+    FT_Face face = font.face;
+    const int px = std::lround(size * c.s);
+    const bool ready = face && !FT_Set_Pixel_Sizes(face, 0, px);
+    int pen = std::lround(x * c.s);
+    const int base = std::lround(y * c.s) + px * 5 / 6;
+    for (size_t i = 0; i < s.size();) {
+        unsigned cp = (unsigned char)s[i++];
+        if (cp >= 128) {
+            int n = cp < 194 || cp > 244 ? 0 : cp < 224 ? 1 : cp < 240 ? 2 : 3;
+            cp = n ? cp & (63u >> n) : '?';
+            while (n--) {
+                if (i == s.size() || (s[i] & 192) != 128) { cp = '?'; break; }
+                cp = (cp << 6) | (s[i++] & 63);
+            }
+        }
+        if (!ready || !FT_Get_Char_Index(face, cp) ||
+            FT_Load_Char(face, cp, FT_LOAD_RENDER | FT_LOAD_NO_HINTING)) {
+            char b[] = {char(cp >= 32 && cp < 127 ? cp : '?'), 0};
+            draw_text(c, pen / c.s, y, b, color, size / 16.);
+            pen += px / 2;
+        } else {
+            auto g = face->glyph;
+            const auto &bm = g->bitmap;
+            int advance = int((g->advance.x + 32) >> 6);
+            if (pen + advance > c.w - 12*c.s) break;
+            for (unsigned r = 0; r < bm.rows; ++r) {
+                int yy = base - g->bitmap_top + int(r);
+                if (yy < 0 || yy >= c.h) continue;
+                for (unsigned j = 0; j < bm.width; ++j) {
+                    int xx = pen + g->bitmap_left + int(j);
+                    if (xx >= 0 && xx < c.w && bm.buffer[int(r)*bm.pitch+j] >= 100)
+                        c.px[size_t(yy)*c.w + xx] = color;
+                }
+            }
+            pen += advance;
+        }
+        if (pen >= c.w - 12*c.s) break;
+    }
 }
 
 class App {
@@ -2198,10 +2256,14 @@ struct Picker {
             roots = {"/data/roms/dos", "/data/roms/msdos", "/data/roms/ms-dos", "/data/roms/pc", "/roms/dos"};
         }
         std::string found_in;
-        std::set<std::string> seen;
+        // BananaOS links /roms to /data/roms. Keep the first path for saves.
+        using Identity = std::pair<dev_t, ino_t>;
+        std::set<Identity> scanned, seen;
         for (const std::string &root : roots) {
             std::error_code ec;
-            if (!fs::is_directory(root, ec)) continue;
+            struct stat dirinfo{};
+            if (::stat(root.c_str(), &dirinfo) || !S_ISDIR(dirinfo.st_mode) ||
+                !scanned.emplace(dirinfo.st_dev, dirinfo.st_ino).second) continue;
             if (!found_in.empty()) found_in += ":";
             found_in += root;
             fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end;
@@ -2221,7 +2283,9 @@ struct Picker {
                 if (!is_dos_ext(lower_ext(p.string()))) continue;
                 RomEntry e;
                 e.path = fs::absolute(p, ec).string();
-                if (!seen.insert(e.path).second) continue;
+                struct stat info{};
+                if (ec || ::stat(e.path.c_str(), &info) ||
+                    !seen.emplace(info.st_dev, info.st_ino).second) continue;
                 e.label = fs::relative(p, root, ec).generic_string();
                 if (e.label.empty()) e.label = name;
                 items.push_back(std::move(e));
@@ -2286,7 +2350,7 @@ struct Picker {
         fill_phys(top, 0, 0, top.w, top.h, 0x00101620);
         fill_rect(top, 0, 0, 640, 46, 0x001b2736);
         fill_rect(top, 0, 44, 640, 2, 0x00c8503c);
-        draw_text(top, 18, 14, "DOS GAME LIBRARY", 0x00d6e0ee, 2.0);
+        draw_text(top, 18, 14, "DOS LIBRARY  1.0.1", 0x00d6e0ee, 2.0);
         char buf[128];
         if (n > 0) {
             std::snprintf(buf, sizeof(buf), "%d/%d", sel + 1, n);
@@ -2302,9 +2366,8 @@ struct Picker {
                     fill_rect(top, 12, y, 616, 34, 0x003a6cb8);
                     fill_rect(top, 12, y, 4, 34, 0x00f0c060);
                 }
-                const std::string lab = ascii_label(items[idx].label, 34);
-                std::snprintf(buf, sizeof(buf), "%s%s", idx == sel ? "> " : "  ", lab.c_str());
-                draw_text(top, 24, y + 3, buf, idx == sel ? 0x00ffffff : 0x00c8d4e2, 2.0);
+                if (idx == sel) draw_text(top, 24, y + 3, ">", 0xffffff, 2.);
+                draw_label(top, 52, y + 5, items[idx].label, idx == sel ? 0xffffff : 0xc8d4e2, 24);
             }
             draw_text(top, 16, 440, "D-PAD choose   A/START play   B exit", 0x00687a90, 1.0);
         } else {
@@ -2318,8 +2381,7 @@ struct Picker {
         draw_text(bottom, 6, 4, "BananOS-DOS", 0x00d6e0ee);
         draw_text(bottom, 150, 4, "GAME PICKER", 0x0078e0b0);
         if (n > 0) {
-            const std::string lab = ascii_label(items[sel].label, 64);
-            draw_text(bottom, 12, 40, lab.c_str(), 0x00ffd870);
+            draw_label(bottom, 12, 38, items[sel].label, 0xffd870, 18);
         } else {
             draw_text(bottom, 12, 40, "no games", 0x00ffd870);
         }
@@ -2422,6 +2484,7 @@ int main(int argc, char **argv)
         else if (fs::exists("/data/banana/logs")) o.log_path = "/data/banana/logs/bananos-dos/bananos-dos.log";
     }
     g_log.open(o.log_path);
+    g_log.line("BananOS-DOS 1.0.1 / inode dedup / adaptive presentation");
 
     if (arg_core.empty()) {
         const char *e = std::getenv("BANANOS_DOS_CORE");
@@ -2499,8 +2562,18 @@ int main(int argc, char **argv)
 
     // Core options: our defaults, then bananos-dos.conf.
     g_fe.vars["dosbox_pure_audiorate"] = "44100";
+    g_fe.vars["dosbox_pure_force60fps"] = "true";
+    for (const char *bank : {"User.sf2", "Pocket.sf2"}) {
+        if (fs::is_regular_file(fs::path(o.data_dir) / bank, ec)) {
+            g_fe.vars["dosbox_pure_midi"] = bank;
+            break;
+        }
+    }
     read_conf(o.data_dir + "/bananos-dos.conf", g_fe.vars);
 
+    g_log.line("1.0.1: MIDI=%s force60fps=%s",
+               g_fe.vars.count("dosbox_pure_midi") ? g_fe.vars.at("dosbox_pure_midi").c_str() : "default",
+               g_fe.vars.at("dosbox_pure_force60fps").c_str());
     CoreLib core;
     std::string lerr;
     if (!core.load(o.core_path, lerr)) {
@@ -2567,7 +2640,9 @@ int main(int argc, char **argv)
     double next = now_sec();
     const double t_start = next;
     uint64_t last_frames = 0;
-    double last_t = 0;
+    double last_t = t_start;
+    unsigned skipped = 0, presented = 0;
+    bool previous_skip = false;
     double audio_retry_t = 0;
     int audio_retry_fails = 0;
 
@@ -2591,13 +2666,25 @@ int main(int argc, char **argv)
                 }
             }
             const double w0 = now_sec();
-            Canvas top{disp.back(0), disp.width(0), disp.height(0), disp.width(0) / kCanvasW};
-            if (g_fe.fw > 0 && g_fe.fh > 0 && !g_fe.frame.empty()) draw_frame_xrgb(top, g_fe.frame.data(), g_fe.fw, g_fe.fh);
-            else fill_phys(top, 0, 0, top.w, top.h, 0);
-            Canvas bottom{disp.back(1), disp.width(1), disp.height(1), disp.width(1) / kCanvasW};
-            app.draw_bottom(bottom, disp.back_index(1));
-            const double w1 = now_sec();
-            disp.present();
+            // Catch up after a missed deadline. Do not drop core steps or audio.
+            // Keep at least every second presentation for touch feedback.
+            const double period = 1.0 / std::max(1.0, g_fe.fps);
+            const bool skip = !previous_skip && !app.fast_forward &&
+                              w0 >= next + period && w0 < next + 0.1;
+            previous_skip = skip;
+            double w1 = w0;
+            if (skip) {
+                ++skipped;
+            } else {
+                ++presented;
+                Canvas top{disp.back(0), disp.width(0), disp.height(0), disp.width(0) / kCanvasW};
+                if (g_fe.fw > 0 && g_fe.fh > 0 && !g_fe.frame.empty()) draw_frame_xrgb(top, g_fe.frame.data(), g_fe.fw, g_fe.fh);
+                else fill_phys(top, 0, 0, top.w, top.h, 0);
+                Canvas bottom{disp.back(1), disp.width(1), disp.height(1), disp.width(1) / kCanvasW};
+                app.draw_bottom(bottom, disp.back_index(1));
+                w1 = now_sec();
+                disp.present();
+            }
             const double w2 = now_sec();
             app.update_fps();
 
@@ -2614,6 +2701,8 @@ int main(int argc, char **argv)
 
             if (t - t_start > 10.0 && app.frames - last_frames >= 400) {
                 const double avg = last_t > 0 ? (double)(app.frames - last_frames) / (t - last_t) : 0.0;
+                g_log.line("1.0.1: interval=%.2fs presented=%u catchup=%u", t-last_t, presented, skipped);
+                presented = skipped = 0;
                 last_frames = app.frames;
                 last_t = t;
                 g_log.line("bananos-dos: t=%.0fs fps=%.2f avg=%.2f: run=%.1f draw=%.1f submit=%.1f audio=%llu drop=%llu",

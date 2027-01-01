@@ -15,6 +15,7 @@ STAGE=dist/stage/bananos-dos
 rm -rf dist/stage "$OUT"
 mkdir -p "$STAGE/bin" "$STAGE/lib" "$STAGE/assets"
 cp -f app/launch.sh app/install.sh app/store-remove.sh app/merge-systems.py app/bananos-dos.conf "$STAGE/"
+python3 tools/make-test-bank.py "$STAGE/Pocket.sf2"
 cp -f app/VERSION "$STAGE/VERSION"
 cp -f app/assets/icon-256.png app/assets/icon.png "$STAGE/assets/"
 cp -f "$BIN" "$STAGE/bin/bananos-dos"
