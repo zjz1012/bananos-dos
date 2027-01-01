@@ -1,0 +1,21 @@
+name: Publish validated DOS 1.0.1 package
+on:
+  push:
+    branches: [release/dos-1.0.1]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify package and publish for the tested source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          echo '0f3e92432be82a43d2ea9e19a98dd5add079996c0995ee418037caa6d49e69ad  bananos-dos-1.0.1-aarch64.zip' | sha256sum -c -
+          sha256sum -c bananos-dos-1.0.1-aarch64.zip.sha256
+          gh release create v1.0.1 --repo "$GITHUB_REPOSITORY" --target e3fba73fd229d0ae0bafa68eb26f7b24713268f3 --title "BananOS-DOS 1.0.1" --notes-file ../release-notes.md bananos-dos-1.0.1-aarch64.zip{,.sha256}
